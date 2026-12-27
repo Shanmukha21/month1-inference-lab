@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from app import __version__
+from app import __version__, llm
 from app.inference import run_inference
 from app.metrics import metrics_store
 from app.schemas import (
@@ -25,14 +28,22 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.llm = llm.Runtime.from_environment()
+    yield
+    if app.state.llm:
+        app.state.llm.service.stop()
+
+
 app = FastAPI(
     title="Month 1 Inference Lab",
     version=__version__,
-    description=(
-        "Foundational CPU inference API for AI infrastructure learning "
-        "(not a production-grade inference engine)."
-    ),
+    description="CPU inference server: a deterministic lab workload and a language model.",
+    lifespan=lifespan,
 )
+app.include_router(llm.router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -58,16 +69,30 @@ def health() -> HealthResponse:
     )
 
 
+@app.get("/ready")
+def ready(request: Request) -> dict[str, str]:
+    """200 once text generation can be served, 503 otherwise."""
+    runtime = llm.runtime_of(request)
+    if runtime.service.failure:
+        raise HTTPException(503, runtime.service.failure)
+    return {"status": "ready", "model": runtime.model_name}
+
+
 @app.get("/", response_model=ServiceInfoResponse)
 def root() -> ServiceInfoResponse:
     return ServiceInfoResponse(
         service="month1-inference-lab",
         version=__version__,
-        description="Deterministic CPU inference lab service.",
+        description="CPU inference server for a lab workload and a language model.",
         endpoints={
             "health": "GET /health",
+            "ready": "GET /ready",
             "predict": "POST /predict",
+            "completions": "POST /v1/completions",
+            "chat": "POST /v1/chat/completions",
+            "models": "GET /v1/models",
             "metrics": "GET /metrics",
+            "prometheus": "GET /metrics/prometheus",
         },
     )
 
@@ -104,4 +129,13 @@ def metrics() -> MetricsResponse:
         predict_latency_ms_sum=round(float(data["predict_latency_ms_sum"]), 4),
         predict_latency_ms_avg=round(float(data["predict_latency_ms_avg"]), 4),
         uptime_seconds=round(float(data["uptime_seconds"]), 2),
+    )
+
+
+@app.get("/metrics/prometheus")
+def prometheus(request: Request) -> Response:
+    """Text generation metrics in Prometheus format."""
+    runtime = llm.runtime_of(request)
+    return Response(
+        generate_latest(runtime.metrics.registry), media_type=CONTENT_TYPE_LATEST
     )
