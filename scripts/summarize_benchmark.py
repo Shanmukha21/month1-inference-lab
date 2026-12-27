@@ -83,7 +83,10 @@ def markdown_table(rows: Sequence[dict]) -> str:
         "| variant | batch | runs | errors | p50 ms | p95 ms | mean ms | min ms | max ms | calls/s |",
         "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|",
     ]
-    for (variant, batch), group in sorted(groups.items()):
+    for (variant, batch), group in sorted(
+        groups.items(),
+        key=lambda item: (item[0][0], item[0][1] != "all", len(item[0][1]), item[0][1]),
+    ):
         s = summarize(group)
         lines.append(
             f"| {variant} | {batch} | {s['runs']} | {s['errors']} | {s['p50']:.4f} "
