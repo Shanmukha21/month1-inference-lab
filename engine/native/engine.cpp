@@ -127,8 +127,11 @@ private:
     }
 
     void barrier() {
+        // Read everything about this run before arriving. Once the last thread arrives, the
+        // caller may already be starting another run with a different thread count.
+        const int last = active_ - 1;
         const unsigned phase = phase_.load(std::memory_order_relaxed);
-        if (arrived_.fetch_add(1, std::memory_order_acq_rel) == active_ - 1) {
+        if (arrived_.fetch_add(1, std::memory_order_acq_rel) == last) {
             arrived_.store(0, std::memory_order_relaxed);
             next_.store(0, std::memory_order_relaxed);
             phase_.store(phase + 1, std::memory_order_release);

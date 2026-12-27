@@ -222,14 +222,18 @@ def test_timeout_is_an_error_not_a_short_answer(
     wait_for(lambda: gauge(client, "llm_kv_blocks_in_use") == 0)
 
 
-def test_without_a_model_the_rest_still_works(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(app.state, "llm", None, raising=False)
-    offline = TestClient(app)
-    assert offline.get("/health").status_code == 200
-    assert offline.get("/ready").status_code == 503
-    response = offline.post("/v1/completions", json={"prompt": "x"})
-    assert response.status_code == 503
-    assert "download_model.py" in response.json()["detail"]
+def test_without_a_model_the_rest_still_works() -> None:
+    loaded = getattr(app.state, "llm", None)
+    app.state.llm = None
+    try:
+        offline = TestClient(app)
+        assert offline.get("/health").status_code == 200
+        assert offline.get("/ready").status_code == 503
+        response = offline.post("/v1/completions", json={"prompt": "x"})
+        assert response.status_code == 503
+        assert "download_model.py" in response.json()["detail"]
+    finally:
+        app.state.llm = loaded
 
 
 def test_engine_crash_reaches_every_client(client: httpx.Client, monkeypatch) -> None:
