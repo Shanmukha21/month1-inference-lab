@@ -1,153 +1,100 @@
 # Month 1 Inference Lab
 
-Foundational **AI infrastructure engineering lab** for building and measuring a small CPU inference HTTP service. This project teaches service structure, validation, metrics, testing, and benchmarking—it is **not** a production-grade inference engine or a replacement for ONNX/Triton/vLLM.
+A CPU inference server, built to learn AI infrastructure by measuring it. It has two parts:
 
-## Engineering objectives
+- **A language model engine** written for this project. It serves a real model through an OpenAI-compatible API, with
+  int8 kernels in C++, continuous batching and a shared prefix cache. On the test machine it generated 1.3x to 2.3x as
+  many tokens per second as llama.cpp under the same load ([method, results and limits](reports/engine.md)).
+- **The lab workload**, a deterministic `/predict` endpoint used to practise profiling, benchmarking and optimization
+  ([evidence for each lab task](reports/README.md)).
 
-- Expose a minimal FastAPI inference API with health, predict, and metrics endpoints.
-- Run a **deterministic, CPU-bound** workload (no GPU, no paid external APIs).
-- Collect basic in-process metrics and optional HTTP benchmark reports.
-- Practice repeatable tests and environment/system introspection on Windows (and Linux where noted).
+## Set up
 
-## Architecture
-
-```text
-Client (curl, httpx, benchmark.py)
-        │
-        ▼
-┌───────────────────┐
-│  FastAPI (main)   │
-│  /health / /      │
-│  /predict         │──► inference.run_inference()  (CPU loop)
-│  /metrics         │──► metrics.MetricsStore       (in-memory counters)
-└───────────────────┘
-```
-
-| Module | Role |
-|--------|------|
-| `app/main.py` | Routes, error handling, logging |
-| `app/schemas.py` | Pydantic request/response models |
-| `app/inference.py` | Deterministic CPU workload + timing |
-| `app/metrics.py` | Thread-safe request/latency counters |
-| `scripts/benchmark.py` | Load generator + JSON report under `reports/` |
-| `scripts/system_info.py` | OS/CPU/memory snapshot |
-| `scripts/environment_info.py` | Python and process environment |
-
-## Technology stack
-
-- Python 3.11+ (tested with 3.13)
-- FastAPI + Uvicorn
-- Pydantic v2
-- pytest + httpx (TestClient)
-
-## Installation (Windows PowerShell)
+You need Python 3.11 or newer, and an x86-64 CPU with AVX2 for the engine. The C++ compiler comes from pip, so nothing
+has to be installed system-wide.
 
 ```powershell
-cd path\to\month1-inference-lab
-
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
+python -m engine.build              # compiles the native core; about a minute the first time
+python scripts/download_model.py    # SmolLM2-135M-Instruct, 269 MB, checksum verified
 ```
 
-## Start the API
+On Linux, use `python3 -m venv .venv` and `source .venv/bin/activate`; the rest is the same.
+`requirements-lock.txt` lists the exact versions last tested on Windows.
+
+## Run
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+uvicorn app.main:app --port 8000
 ```
 
-Open interactive docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
-
-### API examples (PowerShell)
-
 ```powershell
-Invoke-RestMethod -Uri http://127.0.0.1:8000/health
-
-Invoke-RestMethod -Uri http://127.0.0.1:8000/
-
 $body = @{
-  values     = @(0.1, 0.2, 0.3)
-  iterations = 1000
-  seed       = 42
-} | ConvertTo-Json
-
-Invoke-RestMethod -Uri http://127.0.0.1:8000/predict -Method Post -Body $body -ContentType "application/json"
-
-Invoke-RestMethod -Uri http://127.0.0.1:8000/metrics
+  messages   = @(@{ role = "user"; content = "Name three primary colors." })
+  max_tokens = 60
+} | ConvertTo-Json -Depth 4
+$reply = Invoke-RestMethod http://127.0.0.1:8000/v1/chat/completions -Method Post -Body $body -ContentType "application/json"
+$reply.choices[0].message.content
 ```
 
-Equivalent `curl` (if installed):
+Add `stream = $true` to receive tokens as server-sent events. Interactive documentation is at
+<http://127.0.0.1:8000/docs>. Without a downloaded model the server still starts, and `/v1` endpoints return 503.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /v1/chat/completions`, `POST /v1/completions` | Generate text |
+| `GET /v1/models` | The loaded model |
+| `POST /predict` | The lab workload: `{"values": [0.1, 0.2], "iterations": 1000, "seed": 42}` |
+| `GET /health`, `GET /ready` | Process is up; text generation is available |
+| `GET /metrics`, `GET /metrics/prometheus` | `/predict` counters as JSON; engine metrics for Prometheus |
+
+Unsupported options are rejected with 422 instead of being ignored. A full queue returns 429, and a timeout returns 504.
+
+| Setting (environment variable) | Default | Meaning |
+|---|---|---|
+| `LAB_MODEL_DIR` | `models/SmolLM2-135M-Instruct` | Llama checkpoint: `config.json`, `model.safetensors`, `tokenizer.json` |
+| `LAB_WEIGHTS` | `int8` | `int8` or `fp32` |
+| `LAB_THREADS` | half the logical CPUs | Engine threads |
+| `LAB_CACHE_TOKENS` | `8192` | KV cache size shared by all requests |
+| `LAB_MAX_SEQUENCES` | `32` | Requests generating at once |
+| `LAB_STEP_TOKENS` | `128` | Tokens per forward pass; lower means smoother streaming, higher means faster prompts |
+| `LAB_MAX_WAITING` | `64` | Queue length before 429 |
+| `LAB_TIMEOUT_SECONDS` | `120` | Limit per request |
+
+Run a single Uvicorn worker for text generation. Each worker would load its own model and compete for the same cores.
+
+## Test
 
 ```powershell
-curl.exe http://127.0.0.1:8000/health
-curl.exe -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" -d "{\"values\":[1,2],\"iterations\":500}"
+pytest
+ruff check .
 ```
 
-## Run tests
+Most tests use a tiny random model and need no download. Two compare the real model with Hugging Face output and are
+skipped if it is missing. After editing `engine/native/engine.cpp`, run `python -m engine.build` again.
+
+## Measure
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
-pytest -v
+python scripts/benchmark_workload.py --out run.csv --against m1-baseline --batches 10
+python scripts/summarize_benchmark.py run.csv
+python scripts/benchmark_llm.py --port 8000 --csv llm.csv    # needs the server running
 ```
 
-## Run benchmarks
+Raw data is in [`benchmarks/`](benchmarks/README.md). When reading results: p50 is the typical request, and p95 is the
+time that 95% of requests stay under. Compare runs only on the same machine, and repeat them in alternating order,
+because background load can shift a whole batch.
 
-With the API running in another terminal:
+## Layout
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-python scripts/benchmark.py --base-url http://127.0.0.1:8000 -n 30 -c 4 -w 3 --iterations 1500
-```
+| Path | Contents |
+|---|---|
+| `app/` | HTTP API and the lab workload |
+| `engine/` | The inference engine; the C++ core is in `engine/native/` |
+| `cpp/` | C++ exercises |
+| `scripts/` | Benchmarks, profiling, model download |
+| `reports/`, `benchmarks/` | Written results and raw data |
 
-Options:
-
-| Flag | Meaning |
-|------|---------|
-| `-n` | Total requests after warm-up |
-| `-c` | Concurrent worker threads |
-| `-w` | Warm-up requests (not counted in latency stats) |
-| `--iterations` | CPU cost per request (payload field) |
-
-Reports are saved as `reports/benchmark_<timestamp>.json`.
-
-## Interpreting latency percentiles
-
-- **p50 (median)**: Typical request experience; half of requests are faster.
-- **p95**: Tail latency—only 5% of requests are slower; useful for SLO thinking.
-- **p99**: Extreme tail; sensitive to GC, background OS tasks, and contention.
-
-Benchmark script also reports **average** latency and **throughput (RPS)** over the whole run wall time.
-
-## Performance methodology
-
-1. Fix workload parameters (`iterations`, vector size) so cost is stable.
-2. Warm up JIT/GC/cache effects with `-w`.
-3. Run multiple `-c` and `-n` settings; compare on the **same machine** only.
-4. Capture `scripts/system_info.py` and `scripts/environment_info.py` alongside JSON reports.
-
-### CPU, GIL, threads, and processes
-
-- `/predict` is **CPU-bound Python** in a single process.
-- **Threads** (`benchmark.py -c`) improve overlapping I/O but do not parallelize pure Python CPU work on CPython because of the **GIL**.
-- For higher parallel CPU throughput, run **multiple Uvicorn workers** (separate processes), e.g. `uvicorn app.main:app --workers 4`, or use multiprocessing in custom loaders—not threads alone.
-
-## Known limitations
-
-- In-memory metrics reset when the process restarts; no Prometheus export.
-- No authentication, rate limiting, or model artifact versioning.
-- Benchmark measures end-to-end HTTP latency from the client machine.
-- Deterministic workload is a teaching stand-in, not a trained ML model.
-
-## Future improvements
-
-- Optional Prometheus `/metrics` text format
-- Process-pool or worker-based inference for CPU parallelism
-- Container image and CI workflow
-- Structured logging (JSON) and request IDs
-- Separate warm-up vs. measurement phases in automated reports
-
-## License
-
-Learning project—add a license if you publish beyond personal use.
+The model is Apache-2.0 licensed. This repository has no license yet; add one before publishing it.

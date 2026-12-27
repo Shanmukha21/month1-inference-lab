@@ -1,5 +1,10 @@
-# Benchmarks
+# Raw benchmark data
 
-Use `scripts/benchmark.py` against a running API instance. Reports are written to `reports/` as timestamped JSON files (ignored by git except `.gitkeep`).
+| File | Contents | Made by |
+|---|---|---|
+| `baseline.csv` | The lab workload before optimization | `scripts/benchmark_workload.py` |
+| `comparison.csv` | Baseline and optimized workload, 10 interleaved batches each | `scripts/benchmark_workload.py --against m1-baseline` |
+| `llm_http.csv` | The inference engine and llama.cpp under the same HTTP load | `scripts/benchmark_llm.py` |
 
-This is a **local lab benchmark**, not a standardized MLPerf or production SLA measurement.
+These are local measurements on [one machine](../reports/environment.md), not standardized results.
+`scripts/benchmark.py` load-tests `/predict` and writes to `reports/`, which git ignores.
