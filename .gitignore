@@ -44,3 +44,7 @@ engine/native/*.so
 engine/native/*.pdb
 engine/native/*.lib
 reports/benchmark_*.csv
+
+# Compiled C++ exercises
+cpp/*.exe
+cpp/*.pdb
