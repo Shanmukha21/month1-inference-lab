@@ -354,13 +354,16 @@ inline void q8_kernel(const uint8_t* panel, int groups, const int8_t* x, const f
         __m256i sums[R];
         for (int r = 0; r < R; ++r) sums[r] = _mm256_setzero_si256();
         for (int step = 0; step < kGroup / 4; ++step) {
+            // maddubs needs one unsigned operand. Using |w| and moving its sign onto x lets
+            // all rows share the abs; |x| with the sign on w would need one per row.
             const __m256i w = _mm256_load_si256(reinterpret_cast<const __m256i*>(panel));
+            const __m256i magnitude = _mm256_abs_epi8(w);
             panel += 32;
             for (int r = 0; r < R; ++r) {
                 int32_t four;
                 std::memcpy(&four, x + static_cast<size_t>(r) * stride + g * kGroup + step * 4, 4);
                 const __m256i v = _mm256_set1_epi32(four);
-                const __m256i pairs = _mm256_maddubs_epi16(_mm256_abs_epi8(v), _mm256_sign_epi8(w, v));
+                const __m256i pairs = _mm256_maddubs_epi16(magnitude, _mm256_sign_epi8(v, w));
                 sums[r] = _mm256_add_epi32(sums[r], _mm256_madd_epi16(pairs, ones));
             }
         }
