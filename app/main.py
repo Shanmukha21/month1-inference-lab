@@ -41,8 +41,14 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     if request.url.path.rstrip("/") == "/predict":
         metrics_store.record_predict_error()
-    logger.warning("Validation error on %s: %s", request.url.path, exc.errors())
-    return JSONResponse(status_code=422, content={"detail": exc.errors()})
+    # Drop the echoed input: it can hold NaN/inf, which JSON cannot represent, and
+    # encoding it would turn a client error into a 500.
+    detail = [
+        {"type": err["type"], "loc": list(err["loc"]), "msg": err["msg"]}
+        for err in exc.errors()
+    ]
+    logger.warning("Validation error on %s: %s", request.url.path, detail)
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 @app.get("/health", response_model=HealthResponse)

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import subprocess
 
@@ -31,20 +32,22 @@ def main() -> None:
 
     print("\n=== CPU ===")
     print(f"Processor: {platform.processor()}")
-    print(f"Logical CPUs (Python): {os_cpu_count()}")
+    print(f"Logical CPUs (Python): {os.cpu_count()}")
 
     if platform.system() == "Windows":
-        wmic = _run(
+        cpu = _run(
             [
-                "wmic",
-                "cpu",
-                "get",
-                "Name,NumberOfCores,NumberOfLogicalProcessors",
-                "/format:list",
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                (
+                    "Get-CimInstance Win32_Processor | "
+                    "Format-List Name,NumberOfCores,NumberOfLogicalProcessors"
+                ),
             ]
         )
-        if wmic:
-            print(wmic)
+        if cpu:
+            print(cpu)
     elif platform.system() == "Linux":
         lscpu = _run(["lscpu"])
         if lscpu:
@@ -81,15 +84,6 @@ def main() -> None:
         "due to the GIL. For parallel CPU throughput, use multiple processes "
         "(uvicorn workers, multiprocessing) rather than threads alone."
     )
-
-
-def os_cpu_count() -> int | str:
-    try:
-        import os
-
-        return os.cpu_count() or "unknown"
-    except Exception:
-        return "unknown"
 
 
 if __name__ == "__main__":
