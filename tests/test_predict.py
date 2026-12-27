@@ -45,3 +45,22 @@ def test_run_inference_unit() -> None:
     b = run_inference([0.5, -0.5], iterations=100, seed=1)
     assert a.prediction == b.prediction
     assert a.label == b.label
+
+
+def test_run_inference_rejects_non_finite_values() -> None:
+    for bad in ([float("inf")], [float("-inf")], [float("nan")], [1e305]):
+        try:
+            run_inference(bad, iterations=10, seed=1)
+        except ValueError:
+            continue
+        raise AssertionError(f"Expected ValueError for non-finite input {bad!r}")
+
+
+def test_predict_non_finite_json_returns_400() -> None:
+    response = client.post(
+        "/predict",
+        content='{"values": [1e500], "iterations": 10}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert "finite" in response.json()["detail"]

@@ -1,0 +1,22 @@
+command:  python scripts/profile_workload.py --calls 100 --iterations 2000 --out reports/profile-optimized.txt
+workload: 100 calls x 2000 iterations, 4 values, seed 42
+wall time without profiler: 0.0459 s
+wall time under profiler:   0.1179 s (2.6x; the overhead lands on call-heavy code)
+         410902 function calls in 0.118 seconds
+
+   Ordered by: cumulative time
+   List reduced from 16 to 12 due to restriction <12>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    0.118    0.118 profile_workload.py:22(workload)
+      100    0.076    0.001    0.118    0.001 workload.py:25(deterministic_mix)
+   200000    0.020    0.000    0.020    0.000 {built-in method math.sin}
+   200000    0.019    0.000    0.019    0.000 {built-in method math.cos}
+     2100    0.001    0.000    0.001    0.000 {method 'hexdigest' of '_hashlib.HASH' objects}
+     2100    0.001    0.000    0.001    0.000 {built-in method _hashlib.openssl_sha256}
+      100    0.000    0.000    0.000    0.000 workload.py:13(validate_inputs)
+     2100    0.000    0.000    0.000    0.000 {method 'encode' of 'str' objects}
+      100    0.000    0.000    0.000    0.000 {built-in method builtins.all}
+     2200    0.000    0.000    0.000    0.000 {built-in method builtins.min}
+      500    0.000    0.000    0.000    0.000 workload.py:17(<genexpr>)
+      200    0.000    0.000    0.000    0.000 {built-in method builtins.sum}

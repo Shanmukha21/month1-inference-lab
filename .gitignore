@@ -34,3 +34,17 @@ Thumbs.db
 
 # Reports (keep directory via .gitkeep; ignore generated JSON)
 reports/*.json
+
+# Model weights (fetch with scripts/download_model.py)
+models/
+
+# Native build output
+engine/native/*.dll
+engine/native/*.so
+engine/native/*.pdb
+engine/native/*.lib
+reports/benchmark_*.csv
+
+# Compiled C++ exercises
+cpp/*.exe
+cpp/*.pdb
