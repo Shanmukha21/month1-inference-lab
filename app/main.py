@@ -47,7 +47,9 @@ async def validation_exception_handler(
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(status="ok", service="month1-inference-lab", version=__version__)
+    return HealthResponse(
+        status="ok", service="month1-inference-lab", version=__version__
+    )
 
 
 @app.get("/", response_model=ServiceInfoResponse)

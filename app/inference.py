@@ -56,6 +56,8 @@ def run_inference(
     """Execute the workload and measure wall-clock time in milliseconds."""
     if not values:
         raise ValueError("values must not be empty")
+    if not all(math.isfinite(v) and math.isfinite(v * 10_000) for v in values):
+        raise ValueError("values must contain only finite numbers within scaling range")
 
     start = time.perf_counter()
     score = _deterministic_mix(tuple(values), seed, iterations)

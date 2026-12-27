@@ -43,7 +43,7 @@ Client (curl, httpx, benchmark.py)
 ## Installation (Windows PowerShell)
 
 ```powershell
-cd "c:\Users\gsreenivas\OneDrive - Hitachi Digital Services LLC\Desktop\Shannu-Projects\month1-inference-lab"
+cd path\to\month1-inference-lab
 
 py -3.13 -m venv .venv
 .\.venv\Scripts\Activate.ps1

@@ -41,7 +41,9 @@ def percentile(sorted_latencies: list[float], p: float) -> float:
     return sorted_latencies[f] + (sorted_latencies[c] - sorted_latencies[f]) * (k - f)
 
 
-def one_request(client: httpx.Client, url: str, payload: dict[str, Any]) -> tuple[bool, float]:
+def one_request(
+    client: httpx.Client, url: str, payload: dict[str, Any]
+) -> tuple[bool, float]:
     start = time.perf_counter()
     try:
         response = client.post(url, json=payload, timeout=120.0)
@@ -72,7 +74,8 @@ def run_benchmark(
         wall_start = time.perf_counter()
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             futures = [
-                pool.submit(one_request, client, url, payload) for _ in range(num_requests)
+                pool.submit(one_request, client, url, payload)
+                for _ in range(num_requests)
             ]
             for future in as_completed(futures):
                 ok, latency_ms = future.result()

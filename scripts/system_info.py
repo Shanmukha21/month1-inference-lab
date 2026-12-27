@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import platform
 import subprocess
-import sys
 
 
 def _run(cmd: list[str]) -> str | None:
@@ -35,7 +34,15 @@ def main() -> None:
     print(f"Logical CPUs (Python): {os_cpu_count()}")
 
     if platform.system() == "Windows":
-        wmic = _run(["wmic", "cpu", "get", "Name,NumberOfCores,NumberOfLogicalProcessors", "/format:list"])
+        wmic = _run(
+            [
+                "wmic",
+                "cpu",
+                "get",
+                "Name,NumberOfCores,NumberOfLogicalProcessors",
+                "/format:list",
+            ]
+        )
         if wmic:
             print(wmic)
     elif platform.system() == "Linux":
