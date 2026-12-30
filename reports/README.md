@@ -21,7 +21,7 @@
 | M1-24 Failure and load checks | [`tests/test_failure_modes.py`](../tests/test_failure_modes.py), [`tests/test_llm_api.py`](../tests/test_llm_api.py) |
 | M1-25 Investigation | [performance-investigation.md](performance-investigation.md) |
 | M1-27 Reproducible repo | [`requirements-lock.txt`](../requirements-lock.txt), README |
-| Beyond the tracker | [engine.md](engine.md) |
+| Beyond the tracker | [engine.md](engine.md), [impact.html](impact.html) (what each change was worth; download it and open it in a browser) |
 
 Open, because the tracker requires them to be done personally and without AI: **M1-07, M1-13, M1-19, M1-26**
 (DSA practice), **M1-20** (C++ checkpoint from memory) and **M1-28** (final test).
