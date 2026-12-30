@@ -51,6 +51,22 @@ Every row, with its range: `python scripts/benchmark_llm.py --csv benchmarks/llm
 reuse each weight for several tokens and are limited by the int8 kernel, which takes most of the time. Small batches
 therefore run on half the threads: with one sequence, 4 threads gave 222 tok/s and 8 gave 184.
 
+## Long prompts
+
+Every token attends to the whole history, which at 7,500 tokens is about 11.5 MB per layer and does not fit in a
+core's own cache. Attention first read all of it separately for each token and head. It now reads each 16 KB block once
+for a group of up to 8 tokens and the 3 query heads that share it. The generated tokens are identical.
+
+| History | First token, nothing cached | First token, history cached + 100 new | Generation |
+|--:|--:|--:|--:|
+| 500 | 289 to 268 ms | 126 to 97 ms | 121 to 130 tok/s |
+| 2000 | 2.5 to 1.6 s | 308 to 129 ms | 80 to 92 tok/s |
+| 7500 | 30.1 to 12.9 s | 834 to 345 ms | 38 to 45 tok/s |
+
+Medians of 3 alternating rounds on mains power, with other programs open: `python scripts/benchmark_long_prompts.py --report`.
+Long prompts are still limited by attention, whose cost grows with the square of the prompt length. The llama.cpp
+comparison above was measured before this change and has not been repeated for long prompts.
+
 ## Limits
 
 - One small model on one laptop. llama.cpp supports far more models and hardware, and the gap may differ for larger models.
