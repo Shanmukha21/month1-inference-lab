@@ -88,7 +88,8 @@ def test_results_do_not_depend_on_batching_or_threads(
     model = open_model(tiny_dir, quantized=quantized, threads=1)
     (whole,) = run(model, [(IDS, 0, [0, 1, 2])])
 
-    for threads in (1, 2, 5, 8):
+    # 16 threads make single tokens split attention by head instead of grouping heads.
+    for threads in (1, 2, 5, 8, 16):
         model = open_model(tiny_dir, quantized=quantized, threads=threads)
         # One token at a time, in scattered blocks.
         singles = [run(model, [([t], i, [7, 3, 11])])[0] for i, t in enumerate(IDS)]

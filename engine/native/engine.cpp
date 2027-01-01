@@ -37,6 +37,7 @@ namespace {
 
 constexpr int kBlockTokens = 64;  // positions per KV block; 8 AVX2 registers of scores
 constexpr int kGroup = 32;        // input columns that share one int8 scale
+constexpr int kTileTokens = 8;    // most tokens that attend together
 constexpr int kQ8Panel = 8;       // output rows per int8 panel (one register of int32)
 constexpr int kF32Panel = 16;     // output rows per fp32 panel (two registers)
 constexpr size_t kAlign = 64;
@@ -622,35 +623,6 @@ struct Engine {
         }
     }
 
-    void attend(int token, int head_index, int layer, int position, const int32_t* table, float* scores) const {
-        const float* q = query.get() + static_cast<size_t>(token) * attn_pad + head_index * c.head_dim;
-        float* out = attended.get() + static_cast<size_t>(token) * attn_pad + head_index * c.head_dim;
-        const int kv_head = head_index / (c.heads / c.kv_heads);
-        const int length = position + 1, padded = round_up(length, kBlockTokens);
-        const __m256 scale = _mm256_set1_ps(1.0f / std::sqrt(static_cast<float>(c.head_dim)));
-
-        for (int start = 0; start < length; start += kBlockTokens) {
-            const float* k = keys(table[start / kBlockTokens], layer, kv_head);
-            __m256 sum[8];
-            for (auto& s : sum) s = _mm256_setzero_ps();
-            for (int d = 0; d < c.head_dim; ++d) {
-                const __m256 v = _mm256_broadcast_ss(q + d);
-                for (int i = 0; i < 8; ++i) sum[i] = _mm256_fmadd_ps(v, _mm256_load_ps(k + d * kBlockTokens + i * 8), sum[i]);
-            }
-            for (int i = 0; i < 8; ++i) _mm256_storeu_ps(scores + start + i * 8, _mm256_mul_ps(sum[i], scale));
-        }
-        softmax(scores, length, padded);
-
-        std::memset(out, 0, c.head_dim * sizeof(float));
-        for (int start = 0; start < length; start += kBlockTokens) {
-            const float* v = values(table[start / kBlockTokens], layer, kv_head);
-            const int n = std::min(kBlockTokens, length - start);
-            int d = 0;
-            for (; d + 64 <= c.head_dim; d += 64) mix_values<8>(scores + start, v + d, n, c.head_dim, out + d);
-            for (; d < c.head_dim; d += 8) mix_values<1>(scores + start, v + d, n, c.head_dim, out + d);
-        }
-    }
-
     struct Batch {
         int tokens;
         const int32_t *ids, *positions, *sequence, *tables;
@@ -664,6 +636,57 @@ struct Engine {
 
         const int32_t* table(int token) const { return tables + static_cast<size_t>(sequence[token]) * table_width; }
     };
+
+    // Attention for tokens [begin, end) and the query heads [first_head, last_head), which
+    // must share one key/value head. A long history does not fit in the CPU caches, so each
+    // block is read once and used by every query in the group before moving to the next.
+    // Each query still adds its terms in the same order, so grouping never changes the result.
+    void attend(const Batch& b, int layer, int begin, int end, int first_head, int last_head, std::vector<float>& scratch) const {
+        const int kv_head = first_head / (c.heads / c.kv_heads), heads = last_head - first_head;
+        const int longest = *std::max_element(b.positions + begin, b.positions + end) + 1;
+        // The extra floats keep rows from lining up on the same few cache sets.
+        const size_t stride = round_up(longest, kBlockTokens) + 80;
+        if (scratch.size() < stride * (end - begin) * heads) scratch.resize(stride * (end - begin) * heads);
+        const __m256 scale = _mm256_set1_ps(1.0f / std::sqrt(static_cast<float>(c.head_dim)));
+
+        // Calls work(token, head, scores) for every query that can see position `start`.
+        const auto each_query = [&](int start, auto&& work) {
+            for (int t = begin; t < end; ++t)
+                if (b.positions[t] >= start)
+                    for (int h = 0; h < heads; ++h)
+                        work(t, first_head + h, scratch.data() + stride * (static_cast<size_t>(t - begin) * heads + h));
+        };
+
+        for (int start = 0; start < longest; start += kBlockTokens)
+            each_query(start, [&](int t, int head_index, float* scores) {
+                const float* q = query.get() + static_cast<size_t>(t) * attn_pad + head_index * c.head_dim;
+                const float* k = keys(b.table(t)[start / kBlockTokens], layer, kv_head);
+                __m256 sum[8];
+                for (auto& s : sum) s = _mm256_setzero_ps();
+                for (int d = 0; d < c.head_dim; ++d) {
+                    const __m256 v = _mm256_broadcast_ss(q + d);
+                    for (int i = 0; i < 8; ++i) sum[i] = _mm256_fmadd_ps(v, _mm256_load_ps(k + d * kBlockTokens + i * 8), sum[i]);
+                }
+                for (int i = 0; i < 8; ++i) _mm256_storeu_ps(scores + start + i * 8, _mm256_mul_ps(sum[i], scale));
+            });
+
+        const auto output = [&](int t, int head_index) { return attended.get() + static_cast<size_t>(t) * attn_pad + head_index * c.head_dim; };
+        each_query(0, [&](int t, int head_index, float* scores) {
+            const int length = b.positions[t] + 1;
+            softmax(scores, length, round_up(length, kBlockTokens));
+            std::memset(output(t, head_index), 0, c.head_dim * sizeof(float));
+        });
+
+        for (int start = 0; start < longest; start += kBlockTokens)
+            each_query(start, [&](int t, int head_index, const float* scores) {
+                const float* v = values(b.table(t)[start / kBlockTokens], layer, kv_head);
+                float* out = output(t, head_index);
+                const int n = std::min(kBlockTokens, b.positions[t] + 1 - start);
+                int d = 0;
+                for (; d + 64 <= c.head_dim; d += 64) mix_values<8>(scores + start, v + d, n, c.head_dim, out + d);
+                for (; d < c.head_dim; d += 8) mix_values<1>(scores + start, v + d, n, c.head_dim, out + d);
+            });
+    }
 
     void forward(const Batch& batch) {
         auto body = [&] { forward_on_thread(batch); };
@@ -681,7 +704,12 @@ struct Engine {
         const Input from_hidden = input(hidden, dim_pad), from_attention = input(attended, attn_pad),
                     from_activated = input(activated, ffn_pad);
         thread_local std::vector<float> scores;
-        scores.resize(round_up(c.max_positions, kBlockTokens));
+        // Attention is split into groups of `tile` tokens and `heads_together` query heads:
+        // large groups to reuse the cache, but enough of them to keep every thread busy.
+        const int shared = c.heads / c.kv_heads;
+        const int heads_together = 2 * n * c.kv_heads >= team.active() ? shared : 1;
+        const int tile = std::clamp(n * c.kv_heads / (team.active() * 4), 1, kTileTokens);
+        const int groups = (n + tile - 1) / tile, splits = c.heads / heads_together;
 
         for (int l = 0; l < c.layers; ++l) {
             const Layer& layer = layers[l];
@@ -702,10 +730,10 @@ struct Engine {
                     store(t, l, b.positions[t], b.table(t));
                 }
             });
-            team.loop(n * c.heads, std::max(1, n * c.heads / (team.active() * 4)), [&](int begin, int end) {
+            team.loop(groups * splits, 1, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i) {
-                    const int t = i / c.heads;
-                    attend(t, i % c.heads, l, b.positions[t], b.table(t), scores.data());
+                    const int first = i / splits * tile, head_index = i % splits * heads_together;
+                    attend(b, l, first, std::min(first + tile, n), head_index, head_index + heads_together, scores);
                 }
             });
             if (c.quantized)
